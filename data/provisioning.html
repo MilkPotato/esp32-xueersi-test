@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>XiaoMiao Wi-Fi Provisioning</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: #1a1a2e;
+    color: #eee;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+  }
+  .container {
+    max-width: 400px;
+    width: 100%;
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 600;
+    text-align: center;
+    margin: 20px 0 8px;
+    color: #d4af37;
+    letter-spacing: 0.5px;
+  }
+  .subtitle {
+    text-align: center;
+    color: #888;
+    font-size: 13px;
+    margin-bottom: 24px;
+  }
+  .card {
+    background: #16213e;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+  }
+  .card-title {
+    font-size: 14px;
+    color: #aaa;
+    margin-bottom: 12px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+  }
+  .status-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    transition: background 0.3s;
+  }
+  .status-dot.disconnected { background: #666; }
+  .status-dot.connecting   { background: #f0ad4e; animation: pulse 1s infinite; }
+  .status-dot.connected    { background: #5cb85c; }
+  .status-dot.error        { background: #d9534f; }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.4; }
+  }
+  .status-text {
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .status-detail {
+    font-size: 12px;
+    color: #888;
+    margin-top: 4px;
+  }
+  label {
+    display: block;
+    font-size: 13px;
+    color: #bbb;
+    margin-bottom: 6px;
+    font-weight: 500;
+  }
+  input[type="text"],
+  input[type="password"] {
+    width: 100%;
+    padding: 12px 14px;
+    background: #0f3460;
+    border: 1px solid #1a4a7a;
+    border-radius: 8px;
+    color: #fff;
+    font-size: 15px;
+    outline: none;
+    transition: border 0.2s;
+  }
+  input:focus { border-color: #d4af37; }
+  input::placeholder { color: #556; }
+  .input-group { margin-bottom: 16px; }
+  .btn {
+    width: 100%;
+    padding: 14px;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+    color: #fff;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: #d4af37; color: #1a1a2e; }
+  .btn-primary:hover:not(:disabled) { opacity: 0.9; }
+  .btn-secondary { background: #0f3460; }
+  .btn-secondary:hover:not(:disabled) { opacity: 0.85; }
+  .btn-success { background: #5cb85c; }
+  .btn-danger  { background: #d9534f; }
+  .log-box {
+    background: #0d1b2a;
+    border-radius: 8px;
+    padding: 12px;
+    max-height: 160px;
+    overflow-y: auto;
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #7ec8e3;
+  }
+  .log-box .log-time { color: #666; }
+  .log-box .log-ok   { color: #5cb85c; }
+  .log-box .log-err  { color: #d9534f; }
+  .log-box .log-info { color: #f0ad4e; }
+  .hidden { display: none; }
+  .flex-row {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .flex-row .btn { flex: 1; }
+  .device-info {
+    font-size: 13px;
+    color: #aaa;
+    padding: 8px 0;
+  }
+  .device-info span { color: #d4af37; }
+  .footer {
+    text-align: center;
+    font-size: 11px;
+    color: #555;
+    margin-top: 20px;
+  }
+  /* Status-specific colors */
+  .status-scannable { border-left: 3px solid #f0ad4e; }
+  .status-paired   { border-left: 3px solid #5cb85c; }
+  .status-provisioning { border-left: 3px solid #f0ad4e; }
+  .status-done     { border-left: 3px solid #5cb85c; }
+  .status-error    { border-left: 3px solid #d9534f; }
+</style>
+</head>
+<body>
+
+<div class="container">
+
+  <h1>&#9881; XiaoMiao Provisioning</h1>
+  <p class="subtitle">BLE Wi-Fi Provisioning for Xueersi Console</p>
+
+  <!-- Step 1: BLE Connection -->
+  <div class="card" id="card-connect">
+    <div class="card-title">&#9679; Step 1: Connect to Device</div>
+    <div class="status-bar">
+      <div class="status-dot disconnected" id="ble-dot"></div>
+      <div>
+        <div class="status-text" id="ble-status">Not Connected</div>
+        <div class="status-detail" id="ble-detail">Tap "Scan" to find your XiaoMiao console</div>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="btn-scan" onclick="scanDevice()">&#128269; Scan for Device</button>
+    <div class="device-info hidden" id="device-info">
+      Connected to: <span id="device-name">---</span><br>
+      Device ID: <span id="device-id">---</span>
+    </div>
+  </div>
+
+  <!-- Step 2: Wi-Fi Credentials -->
+  <div class="card hidden" id="card-wifi">
+    <div class="card-title">&#127760; Step 2: Enter Wi-Fi Credentials</div>
+
+    <div class="input-group">
+      <label for="ssid">Wi-Fi Name (SSID)</label>
+      <input type="text" id="ssid" placeholder="Enter Wi-Fi SSID" autocomplete="off">
+    </div>
+
+    <div class="input-group">
+      <label for="password">Password</label>
+      <input type="password" id="password" placeholder="Enter Wi-Fi Password">
+    </div>
+
+    <div class="flex-row">
+      <button class="btn btn-success" id="btn-connect" onclick="sendCredentials()" disabled>&#10148; Connect</button>
+      <button class="btn btn-danger" id="btn-disconnect" onclick="disconnectDevice()">&#10005; Disconnect</button>
+    </div>
+  </div>
+
+  <!-- Step 3: Result -->
+  <div class="card hidden" id="card-result">
+    <div class="card-title">&#9889; Provisioning Status</div>
+    <div class="status-bar">
+      <div class="status-dot disconnected" id="prov-dot"></div>
+      <div>
+        <div class="status-text" id="prov-status">Waiting...</div>
+        <div class="status-detail" id="prov-detail">Send credentials to start</div>
+      </div>
+    </div>
+    <button class="btn btn-secondary" id="btn-reset" onclick="resetProvisioning()">&#8635; Start Over</button>
+  </div>
+
+  <!-- Logs -->
+  <div class="card">
+    <div class="card-title">&#128214; Event Log</div>
+    <div class="log-box" id="log-box">
+      <div><span class="log-time">[System]</span> <span class="log-info">Ready. Tap "Scan for Device" to begin.</span></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    XiaoMiao Console Provisioning v1.0 &mdash; Web Bluetooth Required
+  </div>
+</div>
+
+<script>
+// ================================================================
+//  BLE UUIDs (must match ESP32 ble_provisioning.c)
+// ================================================================
+const SERVICE_UUID       = '0000ffff-0000-1000-8000-00805f9b34fb';
+const SSID_CHAR_UUID     = '0000fff1-0000-1000-8000-00805f9b34fb';
+const PASSWORD_CHAR_UUID = '0000fff2-0000-1000-8000-00805f9b34fb';
+const STATUS_CHAR_UUID   = '0000fff3-0000-1000-8000-00805f9b34fb';
+
+// Status codes from ESP32
+const STATUS_CODES = {
+  0x01: { text: 'Connecting...',   cls: 'connecting',  log: 'Connecting to Wi-Fi...' },
+  0x02: { text: 'Connected!',      cls: 'connected',   log: 'Wi-Fi connected successfully!' },
+  0x03: { text: 'Wrong Password',  cls: 'error',       log: 'Wrong password - please retry' },
+  0x04: { text: 'Network Not Found', cls: 'error',     log: 'Network not found' },
+  0x05: { text: 'Connection Timeout', cls: 'error',    log: 'Connection timed out' },
+};
+
+// ================================================================
+//  State
+// ================================================================
+let device         = null;
+let server         = null;
+let ssidChar       = null;
+let pwdChar        = null;
+let statusChar     = null;
+let isConnected    = false;
+let provisionSent  = false;
+
+// ================================================================
+//  Logging
+// ================================================================
+function log(msg, cls = '') {
+  const box = document.getElementById('log-box');
+  const time = new Date().toLocaleTimeString();
+  const line = document.createElement('div');
+  line.innerHTML = `<span class="log-time">[${time}]</span> <span class="log-${cls}">${msg}</span>`;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+
+// ================================================================
+//  UI Helpers
+// ================================================================
+function setBLEDot(cls) {
+  const dot = document.getElementById('ble-dot');
+  dot.className = 'status-dot ' + cls;
+}
+
+function setBLEStatus(text, detail) {
+  document.getElementById('ble-status').textContent = text;
+  document.getElementById('ble-detail').textContent = detail || '';
+}
+
+function setProvDot(cls) {
+  document.getElementById('prov-dot').className = 'status-dot ' + cls;
+}
+
+function setProvStatus(text, detail) {
+  document.getElementById('prov-status').textContent = text;
+  document.getElementById('prov-detail').textContent = detail || '';
+}
+
+function showCard(id) {
+  document.querySelectorAll('.card').forEach(c => {
+    if (c.id === id || c.id.startsWith('card-')) {
+      if (c.id === id) c.classList.remove('hidden');
+      else if (!c.id.startsWith('card-') || c.id === id) {}
+      else c.classList.add('hidden');
+    }
+  });
+}
+
+// ================================================================
+//  BLE: Scan & Connect
+// ================================================================
+async function scanDevice() {
+  if (!navigator.bluetooth) {
+    log('Web Bluetooth is not supported in this browser. Use Chrome on Android or desktop.', 'err');
+    alert('Web Bluetooth is not supported. Please use Chrome on Android or a desktop with Bluetooth.');
+    return;
+  }
+
+  setBLEDot('connecting');
+  setBLEStatus('Scanning...', 'Looking for XiaoMiao-Prov...');
+  document.getElementById('btn-scan').disabled = true;
+  log('Requesting BLE device...', 'info');
+
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [
+        { namePrefix: 'XiaoMiao' }
+      ],
+      optionalServices: [SERVICE_UUID]
+    });
+
+    log(`Found device: ${device.name} (${device.id})`, 'ok');
+    setBLEStatus('Connecting...', device.name);
+
+    // Connect to GATT server
+    server = await device.gatt.connect();
+    log('GATT connected', 'ok');
+
+    // Get service
+    const service = await server.getPrimaryService(SERVICE_UUID);
+    log('Provisioning service found', 'ok');
+
+    // Get characteristics
+    ssidChar   = await service.getCharacteristic(SSID_CHAR_UUID);
+    pwdChar    = await service.getCharacteristic(PASSWORD_CHAR_UUID);
+    statusChar = await service.getCharacteristic(STATUS_CHAR_UUID);
+    log('All characteristics obtained', 'ok');
+
+    // Listen for status notifications
+    await statusChar.startNotifications();
+    statusChar.addEventListener('characteristicvaluechanged', handleStatusUpdate);
+    log('Subscribed to status notifications', 'ok');
+
+    // Update UI
+    isConnected = true;
+    setBLEDot('connected');
+    setBLEStatus('Connected', device.name);
+
+    document.getElementById('device-name').textContent = device.name;
+    document.getElementById('device-id').textContent  = device.id;
+    document.getElementById('device-info').classList.remove('hidden');
+
+    document.getElementById('card-connect').classList.add('status-paired');
+    document.getElementById('card-wifi').classList.remove('hidden');
+    document.getElementById('card-result').classList.remove('hidden');
+    document.getElementById('btn-connect').disabled = false;
+
+    // Handle device disconnect
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+
+  } catch (err) {
+    log(`Error: ${err.message}`, 'err');
+    setBLEDot('disconnected');
+    setBLEStatus('Not Connected', 'Connection failed');
+    document.getElementById('btn-scan').disabled = false;
+  }
+}
+
+function onDisconnected() {
+  log('Device disconnected', 'err');
+  isConnected = false;
+  setBLEDot('disconnected');
+  setBLEStatus('Disconnected', 'Device disconnected');
+  document.getElementById('btn-scan').disabled = false;
+  document.getElementById('btn-connect').disabled = true;
+  document.getElementById('device-info').classList.add('hidden');
+}
+
+// ================================================================
+//  BLE: Send Credentials
+// ================================================================
+async function sendCredentials() {
+  const ssid     = document.getElementById('ssid').value.trim();
+  const password = document.getElementById('password').value;
+
+  if (!ssid) {
+    alert('Please enter a Wi-Fi name (SSID).');
+    return;
+  }
+
+  if (!isConnected || !ssidChar || !pwdChar) {
+    alert('Not connected to device. Please scan first.');
+    return;
+  }
+
+  document.getElementById('btn-connect').disabled = true;
+  document.getElementById('btn-connect').textContent = 'Sending...';
+
+  try {
+    const encoder = new TextEncoder();
+
+    // Send SSID
+    await ssidChar.writeValue(encoder.encode(ssid));
+    log(`SSID sent: "${ssid}"`, 'ok');
+
+    // Send Password
+    await pwdChar.writeValue(encoder.encode(password));
+    log('Password sent', 'ok');
+
+    provisionSent = true;
+    setProvDot('connecting');
+    setProvStatus('Provisioning...', 'Waiting for device response');
+
+    document.getElementById('btn-connect').textContent = 'Sent!';
+    log('Credentials delivered, waiting for device...', 'info');
+
+  } catch (err) {
+    log(`Send error: ${err.message}`, 'err');
+    document.getElementById('btn-connect').disabled = false;
+    document.getElementById('btn-connect').textContent = 'Connect';
+  }
+}
+
+// ================================================================
+//  BLE: Handle Status Notifications
+// ================================================================
+function handleStatusUpdate(event) {
+  const value = event.target.value;
+  if (!value || value.byteLength === 0) return;
+
+  const code = new Uint8Array(value.buffer)[0];
+  const status = STATUS_CODES[code];
+
+  if (status) {
+    setProvDot(status.cls);
+    setProvStatus(status.text);
+    log(status.log, status.cls === 'error' ? 'err' : 'ok');
+
+    if (code === 0x02) {
+      // Success!
+      document.getElementById('card-connect').classList.remove('status-paired');
+      document.getElementById('card-connect').classList.add('status-done');
+    } else if (code >= 0x03) {
+      document.getElementById('card-connect').classList.add('status-error');
+      document.getElementById('btn-connect').disabled = false;
+      document.getElementById('btn-connect').textContent = 'Retry';
+    }
+  } else {
+    log(`Unknown status code: 0x${code.toString(16)}`, 'info');
+  }
+}
+
+// ================================================================
+//  Reset / Disconnect
+// ================================================================
+function resetProvisioning() {
+  provisionSent = false;
+  setProvDot('disconnected');
+  setProvStatus('Waiting...', 'Send credentials to start');
+  document.getElementById('btn-connect').disabled = false;
+  document.getElementById('btn-connect').textContent = 'Connect';
+  document.getElementById('card-connect').classList.remove('status-done', 'status-error');
+  log('Provisioning reset', 'info');
+}
+
+async function disconnectDevice() {
+  if (server && isConnected) {
+    try {
+      server.disconnect();
+    } catch (_) {}
+  }
+  isConnected = false;
+  device = null;
+  server = null;
+  ssidChar = null;
+  pwdChar = null;
+  statusChar = null;
+  provisionSent = false;
+
+  setBLEDot('disconnected');
+  setBLEStatus('Not Connected', 'Tap "Scan" to find your device');
+  document.getElementById('btn-scan').disabled = false;
+  document.getElementById('btn-connect').disabled = true;
+  document.getElementById('device-info').classList.add('hidden');
+  document.getElementById('card-wifi').classList.add('hidden');
+  document.getElementById('card-result').classList.add('hidden');
+  document.getElementById('card-connect').classList.remove('status-paired', 'status-done', 'status-error');
+
+  log('Disconnected', 'info');
+}
+</script>
+
+</body>
+</html>

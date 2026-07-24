@@ -39,11 +39,6 @@
 #define SPI_READ_FREQUENCY   20000000   // 20 MHz
 #define SPI_TOUCH_FREQUENCY   2500000   // 2.5 MHz
 
-// ─── Fonts to load ───────────────────────────────────────────
-#define LOAD_GLCD              // Font 1 (GLCD 5x7 ~1.8KB)
-#define LOAD_FONT2             // Font 2 (~3.5KB)
-// #define LOAD_FONT4           // Font 4 (26px large)
-
 // ─── Color / orientation tweaks ──────────────────────────────
 // Force RGB (not BGR). REDTAB's default is BGR without this flag.
 // Use integer 1, NOT "TFT_RGB" (which is 0x00 and fails the ==1 check).
