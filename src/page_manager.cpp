@@ -9,7 +9,6 @@
 /* 引入各页面的创建函数 */
 #include "pages/page_home.h"
 #include "pages/page_wifi.h"
-#include "pages/page_bluetooth.h"
 #include "pages/page_extension.h"
 
 #include <Arduino.h>
@@ -76,7 +75,6 @@ static void create_page(page_id_t id, lv_obj_t *parent)
     switch (id) {
         case PAGE_HOME:      page_home_create(root);      break;
         case PAGE_WIFI:      page_wifi_create(root);      break;
-        case PAGE_BLUETOOTH: page_bluetooth_create(root);  break;
         case PAGE_EXTENSION: page_extension_create(root);  break;
         default: break;
     }
@@ -105,15 +103,6 @@ void page_manager_init(void)
         .on_show    = page_wifi_on_show,
         .on_hide    = page_wifi_on_hide,
         .on_update  = page_wifi_update,
-        .root       = NULL,
-        .is_active  = false
-    };
-
-    pages[PAGE_BLUETOOTH] = (page_t){
-        .name = "Bluetooth",
-        .on_show    = page_bluetooth_on_show,
-        .on_hide    = page_bluetooth_on_hide,
-        .on_update  = page_bluetooth_update,
         .root       = NULL,
         .is_active  = false
     };

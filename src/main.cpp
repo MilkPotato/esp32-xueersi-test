@@ -17,12 +17,18 @@
 #include <lvgl.h>
 #include "lvgl_port.h"
 
+/* NTP */
+#include <time.h>
+#include "pages/page_home.h"
+
 /* 模块 */
 #include "hardware/buttons.h"
 #include "hardware/sensors.h"
 #include "hardware/buzzer.h"
 #include "page_manager.h"
-#include "ble_provisioning.h"
+#include "softap_server.h"
+#include "wifi_manager.h"
+#include "pages/page_wifi.h"
 
 /* ========== LEGACY UI 回退开关 ========== */
 #ifndef USE_LEGACY_UI
@@ -48,6 +54,31 @@ TFT_eSPI    tft = TFT_eSPI();
 
 /* ========== 传感器定时 ========== */
 static unsigned long last_sensor_ms = 0;
+
+/* ========== NTP 同步（Arduino configTime + 北京时间 UTC+8） ========== */
+static void start_ntp_sync(void)
+{
+    Serial.println("[NTP] Starting NTP sync (Beijing time)...");
+
+    /* 北京时间 UTC+8：configTime(gmtOffset_sec, daylightOffset_sec, server1, ...) */
+    configTime(8 * 3600, 0, "pool.ntp.org", "time.google.com", "time.windows.com");
+
+    /* 等待最多 5 秒 */
+    struct tm ti = {0};
+    int retry = 10;
+    while (!getLocalTime(&ti) && retry-- > 0) {
+        delay(500);
+    }
+
+    if (getLocalTime(&ti)) {
+        page_home_update_time(&ti);
+        Serial.printf("[NTP] Synced (Beijing): %04d-%02d-%02d %02d:%02d:%02d\n",
+                      ti.tm_year + 1900, ti.tm_mon + 1, ti.tm_mday,
+                      ti.tm_hour, ti.tm_min, ti.tm_sec);
+    } else {
+        Serial.println("[NTP] Sync timeout, using fallback clock");
+    }
+}
 
 // ============================================================
 //  LEGACY UI (回退模式, 测试用)
@@ -113,8 +144,21 @@ static void lvgl_setup(void)
     /* ---- 页面管理器 ---- */
     page_manager_init();
 
-    /* ---- BLE 辅助配网 ---- */
-    ble_provisioning_init();
+    /* ---- Wi-Fi 自动连接（先尝试已保存的凭据，失败则进入配网模式） ---- */
+    if (wifi_manager_auto_connect(10000)) {
+        /* 自动连接成功 → 进首页 */
+        page_manager_switch(PAGE_HOME);
+        Serial.printf("[MAIN] Auto-connected, IP: %s\n",
+                      WiFi.localIP().toString().c_str());
+        /* NTP 时间同步 */
+        start_ntp_sync();
+    } else {
+        /* 无凭据或连接失败 → 配网模式 */
+        Serial.println("[MAIN] Entering provisioning mode (AP: miaomiao)");
+        softap_init();
+        start_webserver();
+        page_manager_switch(PAGE_WIFI);
+    }
 
     /* 开机音效 */
     buzzer_boot();
@@ -135,10 +179,42 @@ static void lvgl_loop(void)
         sensors_read();
     }
 
-    /* 3. BLE 配网状态更新 */
-    ble_provisioning_update();
+    /* 3. SoftAP 配网状态更新 */
+    softap_update();
 
-    /* 4. 将按键事件传递给页面管理器 */
+    /* 3b. 配网成功后首次 NTP 同步 */
+    if (WiFi.status() == WL_CONNECTED && !page_home_has_ntp_time()) {
+        start_ntp_sync();
+    }
+
+    /* 3c. 每日凌晨 2:00 自动校时（configTime 的 SNTP 持续后台运行，无需手动触发） */
+    static int last_ntp_day_log = -1;
+    struct tm ti_daily;
+    if (WiFi.status() == WL_CONNECTED && getLocalTime(&ti_daily)) {
+        if (ti_daily.tm_hour == 2 && ti_daily.tm_min == 0 && ti_daily.tm_mday != last_ntp_day_log) {
+            last_ntp_day_log = ti_daily.tm_mday;
+            Serial.println("[NTP] Daily check passed (SNTP auto-syncs in background)");
+            page_home_update_time(&ti_daily);
+        }
+    }
+
+    /* 4a. 长按 A 键 3 秒 → 重置 Wi-Fi 对话框
+     *     条件：在 Wi-Fi 页面 且 已连接 Wi-Fi */
+    static bool a_long_press_triggered = false;
+    if (g_buttons[BTN_A].curr) {
+        unsigned long held = now - g_buttons[BTN_A].press_time;
+        if (!a_long_press_triggered && held > 3000) {
+            a_long_press_triggered = true;
+            if (page_manager_current() == PAGE_WIFI &&
+                WiFi.status() == WL_CONNECTED) {
+                page_wifi_trigger_reset();
+            }
+        }
+    } else {
+        a_long_press_triggered = false;
+    }
+
+    /* 4b. 将按键事件传递给页面管理器 */
     for (int i = 0; i < BTN_COUNT; i++) {
         if (g_buttons[i].pressed) {
             uint16_t key_code = 0;
@@ -152,7 +228,13 @@ static void lvgl_loop(void)
                 default: break;
             }
             if (key_code) {
-                page_manager_handle_key(key_code, true);
+                /* 重置对话框激活时，A/B 由对话框消费 */
+                if (page_wifi_is_dialog_active() &&
+                    page_wifi_handle_key(key_code)) {
+                    /* 对话框已处理 */
+                } else {
+                    page_manager_handle_key(key_code, true);
+                }
             }
 
             /* 按键音 */

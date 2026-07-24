@@ -16,7 +16,6 @@ extern "C" {
 typedef enum {
     PAGE_HOME = 0,
     PAGE_WIFI,
-    PAGE_BLUETOOTH,
     PAGE_EXTENSION,
     PAGE_COUNT
 } page_id_t;

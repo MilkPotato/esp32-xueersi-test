@@ -14,6 +14,9 @@
 #include <Arduino.h>
 #include <stdio.h>
 
+/* 电池 ADC 引脚（根据硬件修改，-1 = 禁用 ADC 采集，显示 --%） */
+#define BATTERY_ADC_PIN  -1
+
 /* ========== LVGL 对象句柄 ========== */
 static lv_obj_t *label_wifi    = NULL;   // Wi-Fi 状态 (左上)
 static lv_obj_t *label_battery = NULL;   // 电池百分比 (右上)
@@ -21,26 +24,38 @@ static lv_obj_t *label_time    = NULL;   // 大号时间
 static lv_obj_t *label_date    = NULL;   // 日期
 static lv_obj_t *label_sensor  = NULL;   // 光照 + 温度
 
-/* ========== 模拟数据 ========== */
-#define CLOCK_START_HOUR  14
-#define CLOCK_START_MIN   30
+/* ========== 时间管理 ========== */
+/* 无 NTP 时的后备时间 */
+#define FALLBACK_START_HOUR  14
+#define FALLBACK_START_MIN   30
+static int   f_hour   = FALLBACK_START_HOUR;
+static int   f_min    = FALLBACK_START_MIN;
+static int   f_sec    = 0;
+static unsigned long f_base_ms = 0;
 
-static int   clock_hour   = CLOCK_START_HOUR;
-static int   clock_min    = CLOCK_START_MIN;
-static int   clock_sec    = 0;
-static unsigned long clock_base_ms = 0;
+/* NTP 同步标志 */
+static bool  ntp_time_valid = false;
 
-static int   battery_pct  = 85;
+static int   battery_pct  = -1;   /* -1 = 未采集到 */
 static unsigned long last_battery_change = 0;
 
-static void update_clock(void)
+/* 读取电池电量百分比（返回 -1 表示无法采集） */
+static int read_battery(void)
 {
-    unsigned long elapsed = (millis() - clock_base_ms) / 1000;
-    int total_sec = CLOCK_START_HOUR * 3600 + CLOCK_START_MIN * 60;
-    total_sec = (total_sec + (int)(elapsed % 86400UL)) % 86400;
-    clock_hour = total_sec / 3600;
-    clock_min  = (total_sec % 3600) / 60;
-    clock_sec  = total_sec % 60;
+#if BATTERY_ADC_PIN >= 0
+    int raw = analogRead(BATTERY_ADC_PIN);
+    if (raw == 0) return -1;
+    float voltage = raw * (3.3f / 4095.0f);
+    /* 假定 2:1 分压（经电阻分压后 ADC 读到实际电压的一半） */
+    float battery_v = voltage * 2.0f;
+    /* 锂电池 3.0V–4.2V → 0%–100% */
+    int pct = (int)((battery_v - 3.0f) / (4.2f - 3.0f) * 100.0f);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return pct;
+#else
+    return -1;
+#endif
 }
 
 /* ========== 创建 UI ========== */
@@ -57,18 +72,19 @@ void page_home_create(lv_obj_t *root)
     lv_obj_set_style_local_bg_opa(top_bar, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
     lv_obj_set_style_local_border_width(top_bar, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
 
-    /* Wi-Fi 状态 (左侧) */
+    /* Wi-Fi 图标（仅图标，无文字；灰色=未连接，后期可动态改绿） */
     label_wifi = lv_label_create(top_bar, NULL);
-    lv_label_set_text(label_wifi, LV_SYMBOL_CLOSE " Not Connected");
+    lv_label_set_text(label_wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_local_text_color(label_wifi, LV_LABEL_PART_MAIN,
-                                      LV_STATE_DEFAULT, lv_color_hex(0xaaaaaa));
+                                      LV_STATE_DEFAULT, lv_color_hex(0x888888));
     lv_obj_align(label_wifi, top_bar, LV_ALIGN_IN_LEFT_MID, 8, 0);
 
-    /* 电池百分比 (右侧)，使用模拟数据 */
+    /* 电池百分比 */
     label_battery = lv_label_create(top_bar, NULL);
-    lv_label_set_text(label_battery, "85%");
+    battery_pct = read_battery();
+    lv_label_set_text(label_battery, battery_pct >= 0 ? "---%" : "--%");
     lv_obj_set_style_local_text_color(label_battery, LV_LABEL_PART_MAIN,
-                                      LV_STATE_DEFAULT, LV_COLOR_WHITE);
+                                      LV_STATE_DEFAULT, lv_color_hex(0xaaaaaa));
     lv_obj_align(label_battery, top_bar, LV_ALIGN_IN_RIGHT_MID, -8, 0);
 
     /* ── 中央信息区 ──
@@ -90,9 +106,9 @@ void page_home_create(lv_obj_t *root)
     lv_obj_set_style_local_text_color(label_time, LV_LABEL_PART_MAIN,
                                       LV_STATE_DEFAULT, lv_color_hex(0xd4af37));
 
-    /* 日期 (英文格式，避免 CJK 字体缺失) */
+    /* 日期 (NTP 同步后更新) */
     label_date = lv_label_create(center, NULL);
-    lv_label_set_text(label_date, "2026-07-22 Wed");
+    lv_label_set_text(label_date, "----/--/--");
     lv_obj_set_style_local_text_font(label_date, LV_LABEL_PART_MAIN,
                                      LV_STATE_DEFAULT, &lv_font_montserrat_14);
     lv_obj_set_style_local_text_color(label_date, LV_LABEL_PART_MAIN,
@@ -111,15 +127,29 @@ void page_home_create(lv_obj_t *root)
 
     /* ── 底部按键提示（居中） ── */
     lv_obj_t *hint = lv_label_create(root, NULL);
-    lv_label_set_text(hint, LV_SYMBOL_UP LV_SYMBOL_DOWN " Switch  A OK  B Back");
+    lv_label_set_text(hint, "A OK    B Back");
     lv_obj_set_style_local_text_font(hint, LV_LABEL_PART_MAIN,
                                      LV_STATE_DEFAULT, &lv_font_montserrat_12);
     lv_obj_set_style_local_text_color(hint, LV_LABEL_PART_MAIN,
                                       LV_STATE_DEFAULT, lv_color_hex(0xaaaaaa));
     lv_obj_align(hint, NULL, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
 
-    /* 时钟基准 */
-    clock_base_ms = millis();
+    /* 后备时钟基准 */
+    f_base_ms = millis();
+}
+
+/* ========== NTP 时间更新（由外部调用） ========== */
+void page_home_update_time(struct tm *timeinfo)
+{
+    if (!timeinfo) return;
+    ntp_time_valid = true;
+    /* 立即用 NTP 时间刷新显示，page_home_update 持续跟进 */
+    page_home_update();
+}
+
+bool page_home_has_ntp_time(void)
+{
+    return ntp_time_valid;
 }
 
 /* ========== 页面生命周期 ========== */
@@ -133,24 +163,38 @@ void page_home_on_hide(void) {}
 void page_home_update(void)
 {
     unsigned long now = millis();
-
-    /* ── 每秒更新时钟 ── */
-    update_clock();
     char tmp[48];
-    snprintf(tmp, sizeof(tmp), "%02d:%02d:%02d", clock_hour, clock_min, clock_sec);
-    lv_label_set_text(label_time, tmp);
 
-    /* 日期（英文格式，避免 CJK 依赖） */
-    lv_label_set_text(label_date, "2026-07-22 Wed");
+    if (ntp_time_valid) {
+        /* ── 系统时间驱动（NTP 同步后，一秒一秒正常走） ── */
+        struct tm ti;
+        if (getLocalTime(&ti)) {
+            strftime(tmp, sizeof(tmp), "%H:%M:%S", &ti);
+            lv_label_set_text(label_time, tmp);
+            strftime(tmp, sizeof(tmp), "%Y-%m-%d %a", &ti);
+            lv_label_set_text(label_date, tmp);
+        }
+    } else {
+        /* ── 后备模拟时钟（无 NTP 时） ── */
+        unsigned long elapsed = (now - f_base_ms) / 1000;
+        int total = (FALLBACK_START_HOUR * 3600 + FALLBACK_START_MIN * 60
+                    + (int)(elapsed % 86400UL)) % 86400;
+        snprintf(tmp, sizeof(tmp), "%02d:%02d:%02d",
+                 total / 3600, (total % 3600) / 60, total % 60);
+        lv_label_set_text(label_time, tmp);
+        lv_label_set_text(label_date, "----/--/--");
+    }
 
-    /* ── 模拟电池（每 10 秒波动一次） ── */
+    /* ── 电池电量（每 10 秒采集一次） ── */
     if (now - last_battery_change > 10000) {
         last_battery_change = now;
-        battery_pct += (random(-5, 6));
-        if (battery_pct > 90) battery_pct = 90;
-        if (battery_pct < 50) battery_pct = 50;
+        battery_pct = read_battery();
 
-        snprintf(tmp, sizeof(tmp), "%d%%", battery_pct);
+        if (battery_pct >= 0) {
+            snprintf(tmp, sizeof(tmp), "%d%%", battery_pct);
+        } else {
+            snprintf(tmp, sizeof(tmp), "--%%");
+        }
         lv_label_set_text(label_battery, tmp);
     }
 
